@@ -66,6 +66,7 @@ header a.ayuda{max-width:260px;margin:8px auto}
 #sticky{position:fixed;left:0;right:0;bottom:0;background:#0f0e0dF2;border-top:1px solid var(--o);padding:10px 18px;display:none;justify-content:space-between;align-items:center;z-index:5}
 #sticky small{color:var(--g)}
 #stot{font:700 26px var(--serif);color:var(--o)}
+.cant{display:flex;align-items:center;gap:10px}.cant button{width:42px;height:42px;border-radius:50%;border:1px solid var(--o);background:transparent;color:var(--b);font:700 22px system-ui;cursor:pointer}.cant b{min-width:20px;text-align:center}.tres{grid-template-columns:repeat(3,1fr)}.tres .btn{padding:6px;font-size:14px}
 footer{text-align:center;color:var(--g);font-size:14px;padding:8px 18px 24px}
 footer a{color:var(--o)}
 </style>
@@ -107,6 +108,7 @@ footer a{color:var(--o)}
       <button class="btn" data-m="blanco">Blanco<br><small>Más económico</small></button>
       <button class="btn" data-m="color">Color<br><small>Tonos y maderas</small></button>
     </div>
+    <div id="puertasBox"><p class="peq"><b>Puertas</b></p><div class="dos tres" id="puertas"></div></div>
     <p class="peq"><b>Extras de carpintería</b></p>
     <div id="extras"></div>
   </section>
@@ -165,32 +167,48 @@ const PRECIOS = {
     cocina: { nombre: 'Cocina integral', icono: '🍽️', foto: 'img/cocina.jpg', unidad: 'metros lineales',
               min: 1.5, max: 8, paso: 0.25, inicial: 3, material: { blanco: 3500, color: 4340 } },
     closet: { nombre: 'Clóset y vestidor', icono: '🚪', foto: 'img/closet.jpg', unidad: 'metros de ancho',
-              min: 1, max: 6, paso: 0.25, inicial: 2, material: { blanco: 2600, color: 3200 } },
+              min: 1, max: 6, paso: 0.25, inicial: 2, material: { blanco: 2600, color: 3200 }, puertas: true, puertaInicial: 'abat' },
     tv:     { nombre: 'Mueble de TV', icono: '📺', foto: 'img/tv.jpg', unidad: 'metros de ancho',
-              min: 1, max: 4, paso: 0.25, inicial: 2, material: { blanco: 1800, color: 2600 } },
+              min: 1, max: 4, paso: 0.25, inicial: 2, material: { blanco: 1800, color: 2600 }, puertas: true, puertaInicial: 'sin' },
     medida: { nombre: 'Mueble a medida', icono: '📐', foto: 'img/medida.jpg', sinPrecio: true } // sin precio: va directo a tu WhatsApp
   },
-  // Extras: costo de material por metro; "para" dice en qué muebles aparece
+  // Extras. tipo 'metro' = costo de material por metro; tipo 'pieza' = costo de material por pieza
+  // (el cliente elige cuántas, hasta "max"). "para" dice en qué muebles aparece. PRECIOS DE EJEMPLO.
   extras: {
-    suave: { nombre: 'Herrajes de cierre suave', costo: 500,  para: ['cocina', 'closet', 'tv'] },
-    corr:  { nombre: 'Correderas de extensión',  costo: 700,  para: ['cocina', 'closet'] },
-    divs:  { nombre: 'Entrepaños y divisiones extra', costo: 350, para: ['cocina', 'closet', 'tv'] },
-    caj:   { nombre: 'Cajoneras',                costo: 800,  para: ['cocina', 'closet', 'tv'] },
-    cub:   { nombre: 'Cubierta tradicional',     costo: 1200, para: ['cocina'] },
-    vest:  { nombre: 'Formato vestidor (más cajones y divisiones)', costo: 1400, para: ['closet'] }
+    suave: { nombre: 'Herrajes de cierre suave', tipo: 'metro', costo: 500, para: ['cocina', 'closet', 'tv'] },
+    corr:  { nombre: 'Correderas de extensión', tipo: 'metro', costo: 700, para: ['cocina', 'closet'] },
+    divs:  { nombre: 'Entrepaños y divisiones extra', tipo: 'metro', costo: 350, para: ['cocina', 'closet', 'tv'] },
+    cub:   { nombre: 'Cubierta tradicional', tipo: 'metro', costo: 1200, para: ['cocina'] },
+    vest:  { nombre: 'Formato vestidor (más cajones y divisiones)', tipo: 'metro', costo: 1400, para: ['closet'] },
+    caj:   { nombre: 'Cajonera de 3 cajones', tipo: 'pieza', costo: 1500, max: 4, para: ['cocina', 'tv'] },
+    alac:  { nombre: 'Torre de despensa u horno', tipo: 'pieza', costo: 2500, max: 2, para: ['cocina'] },
+    torre: { nombre: 'Torre con cajones', tipo: 'pieza', costo: 1800, max: 3, para: ['closet'] },
+    colg:  { nombre: 'Área de ropa colgada', tipo: 'pieza', costo: 700, max: 4, para: ['closet'] },
+    malet: { nombre: 'Maletero', tipo: 'pieza', costo: 900, max: 4, para: ['closet'] }
+  },
+  // Puertas (clóset y mueble de TV): costo de material por metro
+  puertas: {
+    sin:   { nombre: 'Sin puertas', costo: 0 },
+    abat:  { nombre: 'Puertas abatibles', costo: 1200 },
+    corre: { nombre: 'Puertas corredizas', costo: 1600 }
   }
 };
 const NOTA = 'Precio estimado. El precio final se confirma con medidas exactas y diseño.';
 
 /* ===================== LÓGICA ===================== */
-const s = { pres: PRECIOS.presupuesto.inicial, tipo: null, medida: 0, mat: 'blanco', ex: new Set(), nombre: '', desc: '' };
+const s = { pres: PRECIOS.presupuesto.inicial, tipo: null, medida: 0, mat: 'blanco', ex: new Map(), puertas: 'sin', nombre: '', desc: '' };
 const $id = i => document.getElementById(i);
 const M = () => PRECIOS.muebles[s.tipo];
 const din = n => '$' + Math.round(n).toLocaleString('es-MX') + ' MXN';
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // Fórmula de precio: material x2 + 30%, redondeado hacia arriba
 const precio = c => Math.ceil((c * PRECIOS.factor + c * PRECIOS.margen) / PRECIOS.redondeo - 1e-9) * PRECIOS.redondeo;
-const costo = () => { let c = M().material[s.mat] * s.medida; s.ex.forEach(i => c += PRECIOS.extras[i].costo * s.medida); return c; };
+const costo = () => {
+  let c = M().material[s.mat] * s.medida;
+  s.ex.forEach((q, i) => { const e = PRECIOS.extras[i]; c += e.costo * (e.tipo === 'pieza' ? q : s.medida); });
+  if (M().puertas) c += PRECIOS.puertas[s.puertas].costo * s.medida;
+  return c;
+};
 const total = () => precio(costo());
 
 function lineas() {
@@ -198,7 +216,8 @@ function lineas() {
   if (!M().sinPrecio) {
     const t = total();
     L.push(['Medida', s.medida + ' ' + M().unidad], ['Material', s.mat === 'blanco' ? 'Blanco' : 'Color'],
-      ['Extras', s.ex.size ? [...s.ex].map(i => PRECIOS.extras[i].nombre).join(', ') : 'Ninguno'],
+      ...(M().puertas ? [['Puertas', PRECIOS.puertas[s.puertas].nombre]] : []),
+      ['Extras', s.ex.size ? [...s.ex].map(([i, q]) => PRECIOS.extras[i].nombre + (q > 1 ? ' x' + q : '')).join(', ') : 'Ninguno'],
       ['Total estimado', din(t)],
       ['Estado', t <= s.pres ? 'Dentro de mi presupuesto' : 'Arriba de mi presupuesto por ' + din(t - s.pres)]);
   } else if (s.desc.trim()) L.push(['Lo que necesito', s.desc.trim()]);
@@ -229,7 +248,7 @@ function pintar(av) {
   // Lo que te alcanza: usa el acabado de color (más caro) y redondea hacia abajo
   $id('alcanza').innerHTML = '<p><b>Con este presupuesto te alcanza aproximadamente:</b></p>' +
     ['cocina', 'closet', 'tv'].map(k => {
-      const m = PRECIOS.muebles[k], x = Math.floor(s.pres / precio(m.material.color) * 4) / 4;
+      const m = PRECIOS.muebles[k], x = Math.floor(s.pres / precio(m.material.color + (m.puertas ? PRECIOS.puertas[m.puertaInicial].costo : 0)) * 4) / 4;
       return '<p>' + m.icono + ' ' + m.nombre + ': ' + (x >= m.min ? 'hasta <b>' + x + ' m</b>' : 'aún no alcanza el mínimo (' + m.min + ' m)') + '</p>';
     }).join('');
   document.querySelectorAll('.tarjeta').forEach(b => b.classList.toggle('sel', b.dataset.k === s.tipo));
@@ -246,9 +265,16 @@ function pintar(av) {
     $id('medUnidad').textContent = 'Medida en ' + M().unidad + '. Es aproximada: la medida exacta se confirma contigo.';
     document.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('sel', b.dataset.m === s.mat));
     document.querySelectorAll('#extras input').forEach(c => c.checked = s.ex.has(c.dataset.e));
+    document.querySelectorAll('#extras [data-n]').forEach(n => n.textContent = s.ex.get(n.dataset.n) || 0);
+    const kk = PRECIOS.factor + PRECIOS.margen;
     document.querySelectorAll('#extras em').forEach(x => {
-      const e = PRECIOS.extras[x.dataset.p];
-      x.textContent = '≈ +' + din(Math.ceil(e.costo * s.medida * (PRECIOS.factor + PRECIOS.margen) / 100) * 100);
+      const e = PRECIOS.extras[x.dataset.p], pz = e.tipo === 'pieza';
+      x.textContent = '≈ +' + din(Math.ceil(e.costo * (pz ? 1 : s.medida) * kk / 100) * 100) + (pz ? ' c/u' : '');
+    });
+    document.querySelectorAll('#puertas .btn').forEach(b => {
+      const pu = PRECIOS.puertas[b.dataset.pu];
+      b.classList.toggle('sel', b.dataset.pu === s.puertas);
+      b.querySelector('small').textContent = pu.costo ? '≈ +' + din(Math.ceil(pu.costo * s.medida * kk / 100) * 100) : 'Sin costo extra';
     });
     const t = total(), dif = s.pres - t, dentro = dif >= 0;
     $id('total').textContent = din(t);
@@ -270,10 +296,14 @@ function elegir(k) {
   s.tipo = k;
   const m = M();
   if (!m.sinPrecio) {
-    s.medida = m.inicial; s.ex.clear();
+    s.medida = m.inicial; s.ex.clear(); s.puertas = m.puertaInicial || 'sin';
+    $id('puertasBox').classList.toggle('oculto', !m.puertas);
+    $id('puertas').innerHTML = Object.entries(PRECIOS.puertas).map(([i, p]) => '<button class="btn" data-pu="' + i + '">' + p.nombre + '<br><small></small></button>').join('');
     const r = $id('med'); r.min = m.min; r.max = m.max; r.step = m.paso;
     $id('extras').innerHTML = Object.entries(PRECIOS.extras).filter(([i, e]) => e.para.includes(k))
-      .map(([i, e]) => '<label class="extra"><input type="checkbox" data-e="' + i + '"><span>' + e.nombre + '</span><em data-p="' + i + '"></em></label>').join('');
+      .map(([i, e]) => e.tipo === 'pieza'
+        ? '<div class="extra"><span>' + e.nombre + '<br><em data-p="' + i + '"></em></span><div class="cant"><button data-q="' + i + '" data-d="-1" aria-label="Quitar">−</button><b data-n="' + i + '">0</b><button data-q="' + i + '" data-d="1" aria-label="Agregar">+</button></div></div>'
+        : '<label class="extra"><input type="checkbox" data-e="' + i + '"><span>' + e.nombre + '</span><em data-p="' + i + '"></em></label>').join('');
   }
   pintar();
   $id(m.sinPrecio ? 'resumen' : 'paso3').scrollIntoView({ behavior: 'smooth' });
@@ -283,8 +313,12 @@ function elegir(k) {
 function ajustar() {
   const m = M(), c = [], m0 = s.medida;
   while (total() > s.pres && s.ex.size) {
-    const i = [...s.ex].sort((a, b) => PRECIOS.extras[b].costo - PRECIOS.extras[a].costo)[0];
+    const val = i => PRECIOS.extras[i].costo * (PRECIOS.extras[i].tipo === 'pieza' ? s.ex.get(i) : s.medida);
+    const i = [...s.ex.keys()].sort((a, b) => val(b) - val(a))[0];
     s.ex.delete(i); c.push('quité ' + PRECIOS.extras[i].nombre.toLowerCase());
+  }
+  while (total() > s.pres && m.puertas && s.puertas !== 'sin') {
+    s.puertas = s.puertas === 'corre' ? 'abat' : 'sin'; c.push('cambié a ' + PRECIOS.puertas[s.puertas].nombre.toLowerCase());
   }
   if (total() > s.pres && s.mat !== 'blanco') { s.mat = 'blanco'; c.push('cambié al acabado blanco'); }
   while (total() > s.pres && s.medida > m.min) s.medida = Math.max(m.min, +(s.medida - m.paso).toFixed(2));
@@ -307,7 +341,13 @@ $id('rapidos').onclick = e => { const b = e.target.closest('.btn'); if (b) { s.p
 $id('tarjetas').onclick = e => { const b = e.target.closest('.tarjeta'); if (b) elegir(b.dataset.k); };
 $id('med').oninput = e => { s.medida = +e.target.value; pintar(); };
 $id('paso4').onclick = e => { const b = e.target.closest('[data-m]'); if (b) { s.mat = b.dataset.m; pintar(); } };
-$id('extras').onchange = e => { const i = e.target.dataset.e; e.target.checked ? s.ex.add(i) : s.ex.delete(i); pintar(); };
+$id('extras').onchange = e => { const i = e.target.dataset.e; if (!i) return; e.target.checked ? s.ex.set(i, 1) : s.ex.delete(i); pintar(); };
+$id('extras').onclick = e => {
+  const b = e.target.closest('[data-q]'); if (!b) return;
+  const i = b.dataset.q, q = Math.max(0, Math.min(PRECIOS.extras[i].max, (s.ex.get(i) || 0) + +b.dataset.d));
+  q ? s.ex.set(i, q) : s.ex.delete(i); pintar();
+};
+$id('puertas').onclick = e => { const b = e.target.closest('[data-pu]'); if (b) { s.puertas = b.dataset.pu; pintar(); } };
 $id('ajustar').onclick = ajustar;
 $id('nombre').oninput = e => { s.nombre = e.target.value; pintar($id('aviso').textContent); };
 $id('desc').oninput = e => { s.desc = e.target.value; pintar(); };
