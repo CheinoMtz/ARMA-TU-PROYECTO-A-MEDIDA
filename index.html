@@ -138,7 +138,11 @@ footer a{color:var(--o)}
       <label class="opcion"><input type="radio" name="precision" value="desconocida"><span><b>Aún no las tengo</b><small>Puedo pedir orientación.</small></span></label>
     </div>
     <div id="camposMedidas" class="medidas-grid"></div>
-    <svg id="planoCocina" class="plano" viewBox="0 0 400 280" role="img" aria-label="Plano esquemático de la cocina"></svg>
+    <svg id="planoCocina" class="plano" viewBox="0 0 400 280" role="img" aria-label="Plano esquemático de la cocina">
+      <text x="200" y="115" text-anchor="middle" class="cota">Pared A</text>
+      <line x1="100" y1="140" x2="300" y2="140" stroke="#edc879" stroke-width="16" stroke-linecap="round"></line>
+      <text x="200" y="255" text-anchor="middle">Vista superior esquemática</text>
+    </svg>
     <p class="ayuda-medidas">Marca las paredes donde haya ventanas o huecos que limiten la instalación de módulos:</p>
     <div id="obstaculos" class="dos"></div>
     <div id="areaCocina" class="alineacion" aria-live="polite"></div>
@@ -206,6 +210,344 @@ footer a{color:var(--o)}
   <button class="btn" id="cerrarInfo" type="button">Entendido</button>
 </dialog>
 
-<script src="cotizador.js" defer></script>
+<script>
+const WHATSAPP = '528120393615';
+const PRESUPUESTO_MIN = 8000;
+const PRESUPUESTO_MAX = 120000;
+const PRECIO_TRADICIONAL_POR_METRO = 7600;
+const PRECIO_MUEBLES_SIN_PIEDRA_POR_METRO = 5185;
+const PRECIO_PIEDRA_POR_PLACA = 12500;
+const INSTALACION_POR_PLACA = 8500;
+const INSTALACION_PLACA_Y_MEDIA = 11750;
+const METROS_CUADRADOS_POR_PLACA = 4.2;
+const PROFUNDIDAD_CUBIERTA_METROS = 0.6;
+
+const state = {
+  budget: 30000,
+  shape: 'lineal',
+  precision: 'aproximada',
+  measurements: { A: '', B: '', C: '' },
+  obstacles: new Set(),
+  countertop: 'tradicional',
+  bar: false,
+  barLength: 135,
+  barDepth: 130,
+  plafonWindow: false,
+  plafonBar: false,
+  previousQuote: '',
+  name: ''
+};
+
+const byId = id => document.getElementById(id);
+const currency = amount => '$' + Math.round(amount).toLocaleString('es-MX') + ' MXN';
+const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;'
+}[char]));
+const wallIds = () => state.shape === 'lineal' ? ['A'] : state.shape === 'L' ? ['A', 'B'] : ['A', 'B', 'C'];
+const currentMeasurements = () => wallIds().map(id => Number(state.measurements[id]));
+const measurementsReady = () => state.precision !== 'desconocida' &&
+  currentMeasurements().every(value => Number.isFinite(value) && value >= 60 && value <= 1200);
+const budgetReady = () => Number.isFinite(state.budget) &&
+  state.budget >= PRESUPUESTO_MIN && state.budget <= PRESUPUESTO_MAX;
+
+function renderFields() {
+  const ids = wallIds();
+  byId('camposMedidas').classList.toggle('oculto', state.precision === 'desconocida');
+  byId('camposMedidas').innerHTML = ids.map(id =>
+    '<label for="medida' + id + '">Pared ' + id + ' (cm)' +
+    '<input id="medida' + id + '" type="number" min="60" max="1200" step="1" inputmode="numeric" ' +
+    'value="' + escapeHtml(state.measurements[id]) + '" placeholder="Ej. 240" data-medida="' + id + '">' +
+    '</label>'
+  ).join('');
+  byId('obstaculos').innerHTML = ids.map(id =>
+    '<label class="opcion obstaculo"><input type="checkbox" value="' + id + '"' +
+    (state.obstacles.has(id) ? ' checked' : '') + '><span>Ventana o hueco en pared ' + id + '</span></label>'
+  ).join('');
+  document.querySelectorAll('input[name="forma"]').forEach(input => { input.checked = input.value === state.shape; });
+  document.querySelectorAll('input[name="precision"]').forEach(input => { input.checked = input.value === state.precision; });
+  document.querySelectorAll('input[name="cubierta"]').forEach(input => { input.checked = input.value === state.countertop; });
+  renderEstimate();
+}
+
+function estimate() {
+  if (!measurementsReady()) return null;
+
+  const lengths = currentMeasurements().map(value => value / 100);
+  const linearMeters = lengths.reduce((sum, length) => sum + length, 0);
+  const cornerCount = Math.max(0, lengths.length - 1);
+  const furniture = linearMeters * (state.countertop === 'tradicional'
+    ? PRECIO_TRADICIONAL_POR_METRO
+    : PRECIO_MUEBLES_SIN_PIEDRA_POR_METRO);
+  let area = 0;
+  let slabs = 0;
+  let stone = 0;
+  let installation = 0;
+
+  if (state.countertop !== 'tradicional') {
+    area = Math.max(0, linearMeters * PROFUNDIDAD_CUBIERTA_METROS - cornerCount * 0.36);
+    if (state.bar) area += (Number(state.barLength) * Number(state.barDepth)) / 10000;
+    slabs = Math.max(1, Math.ceil((area / METROS_CUADRADOS_POR_PLACA) * 2) / 2);
+    stone = slabs * PRECIO_PIEDRA_POR_PLACA;
+    installation = Math.floor(slabs) * INSTALACION_POR_PLACA +
+      (slabs % 1 ? INSTALACION_PLACA_Y_MEDIA - INSTALACION_POR_PLACA : 0);
+  }
+
+  return {
+    linearMeters,
+    furniture,
+    area,
+    slabs,
+    stone,
+    installation,
+    total: furniture + stone + installation
+  };
+}
+
+function formatEstimate(result) {
+  if (!result) return 'Pendiente de medidas';
+  return currency(result.total);
+}
+
+function summaryRows(result) {
+  const rows = [
+    ['Forma', state.shape === 'lineal' ? 'Lineal' : 'En ' + state.shape],
+    ['Medidas', state.precision === 'desconocida'
+      ? 'Aún no las tengo'
+      : wallIds().map((id, index) => id + ': ' + state.measurements[id] + ' cm').join(', ')],
+    ['Ventanas o huecos', [...state.obstacles].filter(id => wallIds().includes(id)).join(', ') || 'Ninguno indicado'],
+    ['Cubierta', state.countertop === 'tradicional' ? 'Tradicional' : state.countertop[0].toUpperCase() + state.countertop.slice(1)],
+    ['Barra', state.bar ? state.barLength + ' × ' + state.barDepth + ' cm' : 'No seleccionada'],
+    ['Plafón decorativo', [state.plafonWindow && 'En ventana', state.plafonBar && 'En barra'].filter(Boolean).join(', ') || 'No seleccionado']
+  ];
+  if (state.budget !== null) rows.unshift(['Presupuesto', currency(state.budget)]);
+  if (state.previousQuote) rows.push(['Otro estimado', currency(Number(state.previousQuote))]);
+  rows.push(['Estimado aproximado', formatEstimate(result)]);
+  if (result && state.countertop !== 'tradicional') {
+    rows.push(['Cubierta de piedra', result.area.toFixed(2) + ' m²; ' + result.slabs + ' placa(s) aprox.']);
+    rows.push(['Material de piedra', currency(result.stone)]);
+    rows.push(['Instalación de piedra', currency(result.installation)]);
+  }
+  return rows;
+}
+
+function whatsappMessage(result, forHelp = false) {
+  const opening = forHelp
+    ? 'Hola, necesito ayuda para cotizar mi cocina.'
+    : 'Hola, quiero cotizar una cocina con Muebles Martinez.';
+  const details = summaryRows(result).map(([label, value]) => '- ' + label + ': ' + value).join('\n');
+  const notes = [
+    'Este es un estimado inicial, no una cotización final.',
+    'El costo depende de las medidas finales, distribución, herrajes y acabados.',
+    'Bisagras y correderas básicas están incluidas. Los herrajes especiales, puertas/cajones con vidrio, estructura de barra y plafón se cotizan aparte.',
+    state.countertop === 'tradicional'
+      ? 'La referencia tradicional de $7,600 por metro lineal incluye una cubierta estándar.'
+      : 'La piedra se estima con precio de material e instalación de categoría básica; disponibilidad y costo final se confirman al cotizar.'
+  ];
+  return opening + (state.name.trim() ? '\nNombre: ' + state.name.trim() : '') +
+    '\n\n' + details + '\n\n' + notes.join('\n');
+}
+
+function updateLinks(result) {
+  const buildLink = message => 'https://wa.me/' + WHATSAPP + '?text=' + encodeURIComponent(message);
+  byId('wa').href = buildLink(whatsappMessage(result));
+  byId('ayuda').href = buildLink(whatsappMessage(result, true));
+  document.querySelectorAll('header a.ayuda').forEach(link => {
+    link.href = buildLink(whatsappMessage(result, true));
+  });
+}
+
+function renderPlan() {
+  const lines = {
+    lineal: [{ id: 'A', x1: 100, y1: 140, x2: 300, y2: 140, tx: 200, ty: 115 }],
+    L: [
+      { id: 'A', x1: 120, y1: 210, x2: 120, y2: 90, tx: 90, ty: 150 },
+      { id: 'B', x1: 120, y1: 90, x2: 300, y2: 90, tx: 210, ty: 65 }
+    ],
+    U: [
+      { id: 'A', x1: 100, y1: 210, x2: 100, y2: 90, tx: 70, ty: 150 },
+      { id: 'B', x1: 100, y1: 90, x2: 300, y2: 90, tx: 200, ty: 65 },
+      { id: 'C', x1: 300, y1: 90, x2: 300, y2: 210, tx: 330, ty: 150 }
+    ]
+  }[state.shape];
+  const result = estimate();
+  const svgLines = lines.map(line => {
+    const length = state.precision === 'desconocida' || !state.measurements[line.id]
+      ? 'Sin medida'
+      : escapeHtml(state.measurements[line.id]) + ' cm';
+    const obstacle = state.obstacles.has(line.id)
+      ? '<circle class="obstaculo" cx="' + ((line.x1 + line.x2) / 2) + '" cy="' +
+        ((line.y1 + line.y2) / 2) + '" r="10"><title>Ventana o hueco en pared ' + line.id + '</title></circle>'
+      : '';
+    return '<line x1="' + line.x1 + '" y1="' + line.y1 + '" x2="' + line.x2 + '" y2="' + line.y2 +
+      '" stroke="#edc879" stroke-width="16" stroke-linecap="round"></line>' +
+      '<text x="' + line.tx + '" y="' + line.ty + '" text-anchor="middle" class="cota">' +
+      line.id + ' · ' + length + '</text>' + obstacle;
+  }).join('');
+  byId('planoCocina').innerHTML = '<text x="200" y="255" text-anchor="middle">Vista superior esquemática · ' +
+    (result ? result.linearMeters.toFixed(2) + ' m lineales' : 'medidas pendientes') +
+    '</text>' + svgLines;
+  byId('areaCocina').textContent = state.obstacles.size
+    ? 'Anotaremos los obstáculos en las paredes: ' + [...state.obstacles].filter(id => wallIds().includes(id)).join(', ') + '.'
+    : 'El esquema sirve como referencia; las medidas y obstáculos se verificarán antes de fabricar.';
+}
+
+function renderEstimate() {
+  const result = estimate();
+  const budgetNotice = byId('avisoPres');
+  if (state.budget === null) {
+    budgetNotice.textContent = 'Ingresa un presupuesto entre $8,000 y $120,000 MXN.';
+  } else {
+    budgetNotice.textContent = 'Elige entre $8,000 y $120,000 MXN.';
+  }
+  byId('presupuestoManual').setAttribute('aria-invalid', String(!budgetReady()));
+  byId('total').textContent = formatEstimate(result);
+  byId('notaEstimado').textContent = result
+    ? 'Precio orientativo para ' + result.linearMeters.toFixed(2) +
+      ' m lineales. El total se confirma con diseño, medidas y selección de materiales.' +
+      (state.countertop !== 'tradicional'
+        ? ' La cubierta supone 60 cm de profundidad y placas de 300 × 140 cm; se redondea a medias placas.'
+        : '')
+    : 'Completa las medidas para ver el estimado. Si aún no las tienes, puedes enviar tu solicitud para recibir orientación.';
+
+  const parts = result
+    ? [[state.countertop === 'tradicional' ? 'Muebles y cubierta tradicional' : 'Muebles sin cubierta de piedra',
+      currency(result.furniture)]]
+    : [['Estimado', 'Pendiente de medidas']];
+  if (result && state.countertop !== 'tradicional') {
+    parts.push(['Cubierta de piedra (' + result.slabs + ' placa(s) aprox.)', currency(result.stone)]);
+    parts.push(['Instalación de piedra', currency(result.installation)]);
+  }
+  byId('desglose').innerHTML = parts.map(([label, value]) =>
+    '<div><span>' + escapeHtml(label) + '</span><b>' + escapeHtml(value) + '</b></div>'
+  ).join('');
+
+  const previous = Number(state.previousQuote);
+  byId('comparacion').textContent = state.previousQuote && result && Number.isFinite(previous) && previous > 0
+    ? 'Este estimado está ' + (result.total > previous ? currency(result.total - previous) + ' arriba' :
+      result.total < previous ? currency(previous - result.total) + ' abajo' : 'al mismo nivel') +
+      ' del otro monto que recibiste. La comparación es orientativa.'
+    : '';
+  byId('camposBarra').classList.toggle('oculto', !state.bar);
+  byId('resumen').classList.remove('oculto');
+  byId('presets').querySelectorAll('[data-budget]').forEach(button => {
+    const selected = Number(button.dataset.budget) === state.budget;
+    button.classList.toggle('sel', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+  updateLinks(result);
+  renderPlan();
+}
+
+byId('presets').innerHTML = [15000, 30000, 50000, 80000].map(amount =>
+  '<button class="btn" type="button" data-budget="' + amount + '" aria-pressed="false">' +
+  currency(amount) + '</button>'
+).join('');
+byId('presupuestoManual').addEventListener('input', event => {
+  const value = Number(event.currentTarget.value);
+  state.budget = Number.isFinite(value) && value >= PRESUPUESTO_MIN && value <= PRESUPUESTO_MAX ? value : null;
+  renderEstimate();
+});
+byId('presupuestoManual').addEventListener('change', event => {
+  if (state.budget === null) {
+    event.currentTarget.value = '';
+    return;
+  }
+  renderEstimate();
+});
+byId('presets').addEventListener('click', event => {
+  const button = event.target.closest('[data-budget]');
+  if (!button) return;
+  state.budget = Number(button.dataset.budget);
+  byId('presupuestoManual').value = state.budget;
+  renderEstimate();
+});
+byId('presMenos').addEventListener('click', () => {
+  state.budget = Math.max(PRESUPUESTO_MIN, (state.budget || 30000) - 5000);
+  byId('presupuestoManual').value = state.budget;
+  renderEstimate();
+});
+byId('presMas').addEventListener('click', () => {
+  state.budget = Math.min(PRESUPUESTO_MAX, (state.budget || 30000) + 5000);
+  byId('presupuestoManual').value = state.budget;
+  renderEstimate();
+});
+byId('formas').addEventListener('change', event => {
+  if (!event.target.matches('input[name="forma"]')) return;
+  state.shape = event.target.value;
+  state.obstacles = new Set([...state.obstacles].filter(id => wallIds().includes(id)));
+  renderFields();
+});
+byId('tipoMedidas').addEventListener('change', event => {
+  if (!event.target.matches('input[name="precision"]')) return;
+  state.precision = event.target.value;
+  renderFields();
+});
+byId('camposMedidas').addEventListener('input', event => {
+  const field = event.target.closest('[data-medida]');
+  if (!field) return;
+  state.measurements[field.dataset.medida] = field.value;
+  renderEstimate();
+});
+byId('obstaculos').addEventListener('change', event => {
+  if (!event.target.matches('input[type="checkbox"]')) return;
+  if (event.target.checked) state.obstacles.add(event.target.value);
+  else state.obstacles.delete(event.target.value);
+  renderEstimate();
+});
+document.querySelector('.cubierta-lista').addEventListener('change', event => {
+  if (!event.target.matches('input[name="cubierta"]')) return;
+  state.countertop = event.target.value;
+  renderEstimate();
+});
+byId('incluirBarra').addEventListener('change', event => {
+  state.bar = event.target.checked;
+  renderEstimate();
+});
+['barraLargo', 'barraFondo'].forEach(id => {
+  byId(id).addEventListener('input', event => {
+    const value = Number(event.currentTarget.value);
+    if (!Number.isFinite(value) || value <= 0) return;
+    if (id === 'barraLargo') state.barLength = value;
+    else state.barDepth = value;
+    renderEstimate();
+  });
+});
+byId('plafonVentana').addEventListener('change', event => {
+  state.plafonWindow = event.target.checked;
+  renderEstimate();
+});
+byId('plafonBarra').addEventListener('change', event => {
+  state.plafonBar = event.target.checked;
+  renderEstimate();
+});
+byId('cotizacionPrevia').addEventListener('input', event => {
+  state.previousQuote = event.target.value;
+  renderEstimate();
+});
+byId('nombre').addEventListener('input', event => {
+  state.name = event.target.value;
+  renderEstimate();
+});
+document.querySelectorAll('[data-info]').forEach(button => {
+  button.addEventListener('click', () => {
+    const messages = {
+      tradicional: 'La cubierta tradicional se estima con la referencia de la cocina proporcionada: incluye una cubierta estándar de aglomerado con sistema antihumedad y Formica.',
+      cuarzo: 'El cuarzo se estima en categoría básica: $12,500 por placa de material y mano de obra promedio de $8,500 por placa o $11,750 por placa y media. El precio final depende de color, proveedor y medidas.',
+      granito: 'El granito se estima en categoría básica: $12,500 por placa de material y mano de obra promedio de $8,500 por placa o $11,750 por placa y media. El precio final depende de color, proveedor y medidas.'
+    };
+    byId('infoTitulo').textContent = button.dataset.info[0].toUpperCase() + button.dataset.info.slice(1);
+    byId('infoTexto').textContent = messages[button.dataset.info];
+    byId('infoDialog').showModal();
+  });
+});
+byId('cerrarInfo').addEventListener('click', () => byId('infoDialog').close());
+
+renderFields();
+
+</script>
 </body>
 </html>
