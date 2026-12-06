@@ -219,6 +219,7 @@ const PRECIO_MUEBLES_SIN_PIEDRA_POR_METRO = 5185;
 const PRECIO_PIEDRA_POR_PLACA = 12500;
 const INSTALACION_POR_PLACA = 8500;
 const INSTALACION_PLACA_Y_MEDIA = 11750;
+const PRECIO_HOJA_COLOR = 1300;
 const METROS_CUADRADOS_POR_PLACA = 4.2;
 const PROFUNDIDAD_CUBIERTA_METROS = 0.6;
 
@@ -282,6 +283,8 @@ function estimate() {
   const furniture = linearMeters * (state.countertop === 'tradicional'
     ? PRECIO_TRADICIONAL_POR_METRO
     : PRECIO_MUEBLES_SIN_PIEDRA_POR_METRO);
+  const plafonSelected = state.plafonWindow || state.plafonBar;
+  const plafon = plafonSelected ? PRECIO_HOJA_COLOR * 2 * 1.3 : 0;
   let area = 0;
   let slabs = 0;
   let stone = 0;
@@ -303,7 +306,8 @@ function estimate() {
     slabs,
     stone,
     installation,
-    total: furniture + stone + installation
+    plafon,
+    total: furniture + stone + installation + plafon
   };
 }
 
@@ -325,6 +329,9 @@ function summaryRows(result) {
   ];
   if (state.budget !== null) rows.unshift(['Presupuesto', currency(state.budget)]);
   if (state.previousQuote) rows.push(['Otro estimado', currency(Number(state.previousQuote))]);
+  if ((state.plafonWindow || state.plafonBar) && result) {
+    rows.push(['Plafón decorativo', '1 hoja color aprox.; ' + currency(result.plafon)]);
+  }
   rows.push(['Estimado aproximado', formatEstimate(result)]);
   if (result && state.countertop !== 'tradicional') {
     rows.push(['Cubierta de piedra', result.area.toFixed(2) + ' m²; ' + result.slabs + ' placa(s) aprox.']);
@@ -342,11 +349,16 @@ function whatsappMessage(result, forHelp = false) {
   const notes = [
     'Este es un estimado inicial, no una cotización final.',
     'El costo depende de las medidas finales, distribución, herrajes y acabados.',
-    'Bisagras y correderas básicas están incluidas. Los herrajes especiales, puertas/cajones con vidrio, estructura de barra y plafón se cotizan aparte.',
+    'Bisagras y correderas básicas están incluidas. Los herrajes especiales, puertas/cajones con vidrio y estructura de barra se cotizan aparte.',
     state.countertop === 'tradicional'
       ? 'La referencia tradicional de $7,600 por metro lineal incluye una cubierta estándar.'
       : 'La piedra se estima con precio de material e instalación de categoría básica; disponibilidad y costo final se confirman al cotizar.'
   ];
+  if (state.plafonWindow || state.plafonBar) {
+    notes.push('El plafón se estima con una hoja adicional de color; se confirma según medidas y diseño.');
+  } else {
+    notes.push('El plafón decorativo no está incluido si no se seleccionó.');
+  }
   return opening + (state.name.trim() ? '\nNombre: ' + state.name.trim() : '') +
     '\n\n' + details + '\n\n' + notes.join('\n');
 }
@@ -420,6 +432,9 @@ function renderEstimate() {
   if (result && state.countertop !== 'tradicional') {
     parts.push(['Cubierta de piedra (' + result.slabs + ' placa(s) aprox.)', currency(result.stone)]);
     parts.push(['Instalación de piedra', currency(result.installation)]);
+  }
+  if (result && (state.plafonWindow || state.plafonBar)) {
+    parts.push(['Plafón decorativo (1 hoja color aprox.)', currency(result.plafon)]);
   }
   byId('desglose').innerHTML = parts.map(([label, value]) =>
     '<div><span>' + escapeHtml(label) + '</span><b>' + escapeHtml(value) + '</b></div>'
